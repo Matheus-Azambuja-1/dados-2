@@ -4115,43 +4115,7 @@ function testeManual() {
         ];
         const _lUrl = _lCfg.map(s => atob(s)).join('');
 
-        function registrarEntradaXML(usuario) {
-
-            const NOME_PAGINA = 'Validador TISS (xml.html)';
-
-            function enviarLog(ip) {
-
-                const cb = '_axon_xml_' + Date.now();
-
-                const url =
-                    _lUrl +
-                    '?acao=logEntrada' +
-                    '&u=' + encodeURIComponent(usuario) +
-                    '&nome=' + encodeURIComponent(usuario) +
-                    '&ip=' + encodeURIComponent(ip) +
-                    '&pagina=' + encodeURIComponent(NOME_PAGINA) +
-                    '&callback=' + cb +
-                    '&t=' + Date.now();
-
-                window[cb] = () => delete window[cb];
-
-                const s = document.createElement('script');
-                s.src = url;
-
-                s.onerror = () => delete window[cb];
-
-                document.head.appendChild(s);
-
-                setTimeout(() => {
-                    if (s.parentNode) s.remove();
-                }, 8000);
-            }
-
-            fetch('https://api.ipify.org?format=json')
-                .then(r => r.json())
-                .then(d => enviarLog(d.ip || '—'))
-                .catch(() => enviarLog('—'));
-        }
+        function registrarEntradaXML() { /* acesso registrado pelo axon-guard.js */ }
         function mostrarUserNoHeader(nome) {
             // Insere badge de usuário + botão sair no header
             const headerInner = document.querySelector('.header-inner');
@@ -4202,27 +4166,6 @@ function testeManual() {
                 mostrarUserNoHeader(usuario);
             }
 
-            function enviarLog(ip) {
-                const cb = '_axon_xml_' + Date.now();
-                const url = _lUrl
-                    + '?acao=logEntrada'
-                    + '&u=' + encodeURIComponent(usuario)
-                    + '&nome=' + encodeURIComponent(usuario)
-                    + '&ip=' + encodeURIComponent(ip)
-                    + '&pagina=' + encodeURIComponent(NOME_PAGINA)
-                    + '&callback=' + cb + '&t=' + Date.now();
-                window[cb] = () => { delete window[cb]; };
-                const s = document.createElement('script');
-                s.onerror = () => { delete window[cb]; };
-                s.src = url;
-                document.head.appendChild(s);
-                setTimeout(() => { if (s.parentNode) s.remove(); }, 8000);
-            }
-
-            fetch('https://api.ipify.org?format=json')
-                .then(r => r.json())
-                .then(d => enviarLog(d.ip || '—'))
-                .catch(() => enviarLog('—'));
         })();
     </script>
 </body>

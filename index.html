@@ -619,6 +619,7 @@
       </a>
       <a id="navEditor" data-admin href="editor-pacotes.html" class="nav-item sem-acesso">
         <i class="fa-solid fa-pen-to-square"></i> Editor de pacotes
+        <span id="navEditorBadge" hidden style="margin-left:auto;background:#c0392b;color:#fff;border-radius:10px;padding:1px 7px;font-size:.7rem;font-weight:700"></span>
       </a>
       <a id="navAdmin" href="#" onclick="switchSection('sec-admin', this); return false;" class="nav-item sem-acesso">
         <i class="fa-solid fa-user-shield"></i> Administração
@@ -770,6 +771,8 @@
           <input id="vdDe" class="adm-input" type="date" title="Vendas a partir de" oninput="filtrarVendas()">
           <input id="vdAte" class="adm-input" type="date" title="Vendas até" oninput="filtrarVendas()">
           <select id="vdSetor" class="adm-input" onchange="filtrarVendas()"><option value="">Todos os setores</option></select>
+          <select id="vdStatus" class="adm-input" onchange="filtrarVendas()"><option value="ativa">Ativas</option><option value="cancelada">Canceladas</option><option value="">Todas</option></select>
+          <label class="adm-muted" style="display:flex;align-items:center;gap:6px;white-space:nowrap"><input id="vdMinhas" type="checkbox" onchange="filtrarVendas()"> Minhas vendas</label>
         </div>
         <div class="vd-bar vd-acoes">
           <span class="adm-muted" id="vdResumo">Carregando…</span>
@@ -984,13 +987,8 @@
     }
 
     function registrarEntrada(email) {
-      const salvar = ip => sb.from('acessos_log')
-        .insert({ email, pagina: 'Portal Corporativo (index.html)', ip })
-        .then(() => { }, () => { });
-      fetch('https://api.ipify.org?format=json')
-        .then(r => r.json())
-        .then(d => salvar(d.ip || '—'))
-        .catch(() => salvar('—'));
+      // IP e usuário são gravados pelo servidor (trigger); nada de serviço externo.
+      sb.from('acessos_log').insert({ email, pagina: 'Portal Corporativo (index.html)' }).then(() => { }, () => { });
     }
 
     function updateDailyScripture() {
@@ -1143,6 +1141,7 @@
       document.getElementById('navAdmin').classList.toggle('sem-acesso', !ehAdmin);
       document.querySelectorAll('[data-admin]').forEach(el => el.classList.toggle('sem-acesso', !ehAdmin));
 
+      atualizarBadgeEditor();
       const antigo = document.getElementById('semModulosAviso');
       if (antigo) antigo.remove();
       if (!ehAdmin && mods.size === 0) {
@@ -1468,10 +1467,11 @@
       const box = document.getElementById('vdLista');
       box.innerHTML = '<div class="adm-muted">Carregando…</div>';
       const { data, error } = await sb.from('pacotes_vendidos')
-        .select('id,codigo,pacote,setor,paciente,data_venda,valor,forma,parcelas,medico,vendedor,criado_em')
+        .select('id,codigo,pacote,setor,paciente,data_venda,valor,forma,parcelas,medico,vendedor,vendedor_id,status,cancelado_motivo,cancelado_em,criado_em,tem_contrato:contrato->v')
         .order('data_venda', { ascending: false }).order('id', { ascending: false }).limit(2000);
       if (error) { box.innerHTML = '<div class="adm-erro">Erro ao carregar: ' + esc(error.message) + '</div>'; return; }
       _vd.lista = data;
+      try { _vd.eu = (await sb.auth.getSession()).data.session.user.id; } catch (e) { _vd.eu = null; }
       const setores = [...new Set(data.map(r => r.setor).filter(Boolean))].sort((a, b) => a.localeCompare(b));
       const sel = document.getElementById('vdSetor'), atual = sel.value;
       sel.innerHTML = '<option value="">Todos os setores</option>' + setores.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
@@ -1486,24 +1486,50 @@
       const setor = document.getElementById('vdSetor').value;
       _vd.filtrada = _vd.lista.filter(r =>
         (!q || norm(r.paciente + ' ' + r.codigo + ' ' + r.pacote).includes(q)) &&
-        (!de || r.data_venda >= de) && (!ate || r.data_venda <= ate) && (!setor || r.setor === setor));
-      const total = _vd.filtrada.reduce((t, r) => t + (Number(r.valor) || 0), 0);
+        (!de || r.data_venda >= de) && (!ate || r.data_venda <= ate) && (!setor || r.setor === setor) &&
+        (!document.getElementById('vdStatus').value || (r.status || 'ativa') === document.getElementById('vdStatus').value) &&
+        (!document.getElementById('vdMinhas').checked || r.vendedor_id === _vd.eu));
+      const total = _vd.filtrada.reduce((t, r) => t + ((r.status || 'ativa') === 'ativa' ? (Number(r.valor) || 0) : 0), 0);
       document.getElementById('vdResumo').textContent = _vd.filtrada.length
         ? `${_vd.filtrada.length} ${_vd.filtrada.length === 1 ? 'venda' : 'vendas'} · ${brlV(total)}`
         : 'Nenhuma venda encontrada';
       const ehAdmin = !!_acesso && _acesso.papel === 'admin';
-      const linhas = _vd.filtrada.map(r => `<tr>
-        <td>${esc(dataV(r.data_venda))}</td>
+      const linhas = _vd.filtrada.map(r => { const canc = r.status === 'cancelada'; return `<tr${canc ? ' style="opacity:.6"' : ''}>
+        <td>${esc(dataV(r.data_venda))}${canc ? `<br><span class="adm-muted" title="${esc(r.cancelado_motivo || '')}">CANCELADA</span>` : ''}</td>
         <td><b>${esc(r.codigo || '—')}</b></td>
         <td>${esc(r.pacote)}<br><span class="adm-muted">${esc(r.setor || '')}</span></td>
         <td>${esc(r.paciente)}${r.medico ? `<br><span class="adm-muted">${esc(r.medico)}</span>` : ''}</td>
         <td class="vd-num">${esc(brlV(r.valor))}<br><span class="adm-muted">${r.forma === 'cartao' ? 'cartão' + (r.parcelas ? ' ' + esc(r.parcelas) + 'x' : '') : 'pacote'}</span></td>
         <td>${esc(r.vendedor || '—')}</td>
-        ${ehAdmin ? `<td><button class="adm-btn danger" onclick="excluirVenda(${Number(r.id)})" title="Excluir registro"><i class="fa-solid fa-trash"></i></button></td>` : ''}
-      </tr>`).join('');
+        <td style="white-space:nowrap">
+          ${!canc && r.tem_contrato ? `<a class="adm-btn" href="pc.html?venda=${Number(r.id)}" target="_blank" rel="noopener" title="Reimprimir contrato idêntico" style="text-decoration:none"><i class="fa-solid fa-print"></i></a>` : ''}
+          ${!canc && (ehAdmin || r.vendedor_id === _vd.eu) ? `<button class="adm-btn" onclick="cancelarVenda(${Number(r.id)})" title="Cancelar venda"><i class="fa-solid fa-ban"></i></button>` : ''}
+          ${ehAdmin ? `<button class="adm-btn danger" onclick="excluirVenda(${Number(r.id)})" title="Excluir registro"><i class="fa-solid fa-trash"></i></button>` : ''}
+        </td>
+      </tr>`; }).join('');
       document.getElementById('vdLista').innerHTML = _vd.filtrada.length
-        ? `<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Data da venda</th><th>Código</th><th>Pacote</th><th>Paciente</th><th class="vd-num">Valor</th><th>Vendedor</th>${ehAdmin ? '<th></th>' : ''}</tr></thead><tbody>${linhas}</tbody></table></div>`
+        ? `<div class="adm-table-wrap"><table class="adm-table"><thead><tr><th>Data da venda</th><th>Código</th><th>Pacote</th><th>Paciente</th><th class="vd-num">Valor</th><th>Vendedor</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`
         : '<div class="adm-muted">Nenhuma venda para esses filtros.</div>';
+    }
+
+    async function cancelarVenda(id) {
+      const motivo = (prompt('Motivo do cancelamento desta venda:') || '').trim();
+      if (!motivo) return;
+      const { error } = await sb.from('pacotes_vendidos').update({ status: 'cancelada', cancelado_motivo: motivo }).eq('id', id);
+      if (error) { admMsg(error.message, true); return; }
+      admMsg('Venda cancelada.');
+      carregarVendas();
+    }
+
+    async function atualizarBadgeEditor() {
+      const b = document.getElementById('navEditorBadge');
+      if (!b || !_acesso || _acesso.papel !== 'admin') return;
+      try {
+        const r = await sb.from('pacotes_reportes').select('id', { count: 'exact', head: true }).in('status', ['aberto', 'em_analise']);
+        const n = r.count || 0;
+        b.textContent = n > 99 ? '99+' : String(n); b.hidden = !n;
+        b.title = n + ' aviso(s) de usuários em aberto';
+      } catch (e) { }
     }
 
     async function excluirVenda(id) {
@@ -1517,9 +1543,9 @@
     function exportarVendas() {
       if (!_vd.filtrada.length) { showToast('Nada para exportar', 'Ajuste os filtros.'); return; }
       const cel = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      const linhas = [['Data da venda', 'Código', 'Pacote', 'Setor', 'Paciente', 'Médico', 'Valor', 'Forma', 'Parcelas', 'Vendedor']]
+      const linhas = [['Data da venda', 'Código', 'Pacote', 'Setor', 'Paciente', 'Médico', 'Valor', 'Forma', 'Parcelas', 'Vendedor', 'Status', 'Motivo cancelamento']]
         .concat(_vd.filtrada.map(r => [dataV(r.data_venda), r.codigo, r.pacote, r.setor, r.paciente, r.medico,
-          r.valor === null ? '' : String(r.valor).replace('.', ','), r.forma === 'cartao' ? 'cartão' : 'pacote', r.parcelas, r.vendedor]));
+          r.valor === null ? '' : String(r.valor).replace('.', ','), r.forma === 'cartao' ? 'cartão' : 'pacote', r.parcelas, r.vendedor, r.status || 'ativa', r.cancelado_motivo]));
       const blob = new Blob(['\ufeff' + linhas.map(l => l.map(cel).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1599,4 +1625,4 @@
   </script>
 </body>
 
-</html>
+</html>

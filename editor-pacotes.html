@@ -83,6 +83,9 @@
       <option value="com">Com composição</option>
     </select>
     <label class="chk"><input type="checkbox" id="fInativos"> mostrar inativos</label>
+    <button class="btn" id="btnPend">Pendências <span class="pill w" id="pendCnt" hidden></span></button>
+    <button class="btn" id="btnInd">Indicadores</button>
+    <button class="btn" id="btnImp">Planilha de códigos</button>
     <button class="btn" id="btnRep">Avisos dos usuários <span class="pill w" id="repCnt" hidden></span></button>
     <button class="btn p" id="btnNovo">+ Novo pacote</button>
   </div>
@@ -143,11 +146,54 @@
       <span class="mut" id="rInfo" style="flex:1"></span>
       <button class="btn" id="rCsv">Exportar tudo (CSV)</button>
     </div>
+    <div class="bar" style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:8px 10px">
+      <label class="chk"><input type="checkbox" id="rTodos"> marcar todos</label>
+      <span class="mut" id="rSelInfo">0 selecionado(s)</span>
+      <select id="rLoteStatus"><option value="resolvido">Resolvido</option><option value="em_analise">Em análise</option><option value="descartado">Descartado</option><option value="aberto">Aberto</option></select>
+      <input type="text" id="rLoteResp" maxlength="1000" placeholder="Resposta para todos (opcional, o usuário vai ver)" style="flex:1;min-width:220px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:6px">
+      <button class="btn p" id="rLoteBtn">Aplicar aos selecionados</button>
+    </div>
     <div class="wrap"><table>
       <thead><tr><th>Quando</th><th>Tipo</th><th>Pacote / o que procurava</th><th>Valores</th><th>Observação</th><th>Quem</th><th>Tratamento</th></tr></thead>
       <tbody id="rLista"><tr><td colspan="7" class="mut">Carregando…</td></tr></tbody>
     </table></div>
   </div>
+</dialog>
+<!-- Pendências -->
+<dialog id="dPend">
+  <div class="mh"><h2>Fila de pendências do catálogo</h2><button class="btn s" onclick="dPend.close()">Fechar</button></div>
+  <div class="mb">
+    <div id="pendResumo" class="bar" style="gap:8px"></div>
+    <div class="bar">
+      <select id="pendSetor"><option value="">Todos os setores</option></select>
+      <span class="mut" id="pendInfo" style="flex:1"></span>
+      <button class="btn" id="pendCsv">Exportar fila (CSV)</button>
+    </div>
+    <div class="wrap"><table>
+      <thead><tr><th>Pendência</th><th>Setor</th><th>Procedimento / item</th><th>Código</th><th>Detalhe</th></tr></thead>
+      <tbody id="pendLista"><tr><td colspan="5" class="mut">Carregando…</td></tr></tbody>
+    </table></div>
+    <div class="mut" style="margin-top:8px">Clique numa linha de pacote para abrir e corrigir. Composições órfãs e seções vazias são limpeza interna (sem pacote ligado).</div>
+  </div>
+</dialog>
+<!-- Planilha de códigos -->
+<dialog id="dImp">
+  <div class="mh"><h2>Planilha de códigos (preencher e importar)</h2><button class="btn s" onclick="dImp.close()">Fechar</button></div>
+  <div class="mb">
+    <h3 style="margin-top:0">1. Baixar planilha para o Cadastro preencher</h3>
+    <p class="mut">Uma aba por setor com os pacotes ativos <b>sem código</b>. Preencher só a coluna “Código novo”; não mexer na coluna ID.</p>
+    <button class="btn p" id="impBaixar">Baixar planilha (.xlsx)</button>
+    <h3>2. Importar a planilha preenchida</h3>
+    <input type="file" id="impArq" accept=".xlsx,.xls,.csv">
+    <div id="impPrev"></div>
+  </div>
+  <div class="mf"><button class="btn" onclick="dImp.close()">Cancelar</button><button class="btn p" id="impAplicar" disabled>Aplicar alterações</button></div>
+</dialog>
+<!-- Indicadores -->
+<dialog id="dInd">
+  <div class="mh"><h2>Indicadores</h2><button class="btn s" onclick="dInd.close()">Fechar</button></div>
+  <div class="mb" id="indCorpo"><p class="mut">Carregando…</p></div>
+  <div class="mf"><button class="btn" id="indCsv">Exportar resumo (CSV)</button></div>
 </dialog>
 <datalist id="dlSetores"></datalist>
 <div id="toast"></div>
@@ -266,8 +312,8 @@
     if (!setor) return toast('Informe o setor.', true);
     if (vp === null || vc === null) return toast('Valor inválido. Use números, por exemplo 1.250,00.', true);
     if (vp === '' && vc === '' && !$('pTxtP').value.trim()) return toast('Informe o valor do pacote (ou um texto de valor).', true);
-    if (cod && pacotes.some(function (x) { return x.codigo === cod && (!atual || x.id !== atual.id); }) &&
-        !confirm('Já existe outro pacote com o código "' + cod + '". Salvar mesmo assim?')) return;
+    var dupl = cod && pacotes.find(function (x) { return x.ativo !== false && x.codigo === cod && (!atual || x.id !== atual.id); });
+    if (dupl && $('pAtivo').value === '1') return toast('O código "' + cod + '" já pertence a outro pacote (#' + dupl.id + ' — ' + dupl.procedimento + '). Corrija o código.', true);
     var dados = {
       setor: setor, procedimento: proc, codigo: cod, ativo: $('pAtivo').value === '1',
       texto_pacote: $('pTxtP').value.trim() || null, texto_cartao: $('pTxtC').value.trim() || null,
@@ -505,7 +551,7 @@
         return '<div style="margin:0 0 6px;padding:6px 8px;border-radius:6px;font-size:.85rem;background:' + (m.autor === 'usuario' ? 'var(--warn-soft)' : 'var(--accent-soft)') + '"><b>' + (m.autor === 'usuario' ? 'Usuário' : 'Admin') + '</b> <span class="mut">' + esc(new Date(m.criado_em).toLocaleString('pt-BR')) + '</span><br>' + esc(m.texto) + '</div>';
       }).join('');
       var novo = x.admin_vista === false ? '<div><span class="pill off">Usuário respondeu</span></div>' : '';
-      return '<tr data-rid="' + Number(x.id) + '"><td class="mut">' + esc(new Date(x.criado_em).toLocaleString('pt-BR')) + '</td><td><span class="pill w">' + esc(TIPOS[x.tipo] || x.tipo) + '</span></td><td>' + onde + '</td><td>' + val +
+      return '<tr data-rid="' + Number(x.id) + '"><td class="mut"><label class="chk"><input type="checkbox" data-sel> </label>' + esc(new Date(x.criado_em).toLocaleString('pt-BR')) + '</td><td><span class="pill w">' + esc(TIPOS[x.tipo] || x.tipo) + '</span></td><td>' + onde + '</td><td>' + val +
         '</td><td>' + esc(x.observacao || '') + '</td><td>' + esc(x.usuario_nome || x.usuario_email || '') + '</td><td>' + novo + conv + '<select data-r="status">' + op + '</select>' +
         '<input type="text" data-r="resp" maxlength="1000" placeholder="Nova resposta (o usuário vai ver)" value="" style="display:block;margin:4px 0;width:100%;padding:5px 7px;border:1px solid var(--line-strong);border-radius:4px">' +
         '<button class="btn s p" data-r="salvar">Salvar</button>' + (x.resolvido_por ? '<div class="mut">por ' + esc(x.resolvido_por) + '</div>' : '') + '</td></tr>';
@@ -536,13 +582,214 @@
     a.download = 'avisos_pacotes_' + hoje() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
   });
 
+  /* ───── biblioteca de planilhas (carrega só quando precisa) ───── */
+  var xlsxP = null;
+  function carregarXLSX() {
+    if (window.XLSX) return Promise.resolve();
+    if (xlsxP) return xlsxP;
+    xlsxP = new Promise(function (ok, no) {
+      var sc = document.createElement('script');
+      sc.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+      sc.onload = ok; sc.onerror = function () { xlsxP = null; no(new Error('Não foi possível carregar a biblioteca de planilhas.')); };
+      document.head.appendChild(sc);
+    });
+    return xlsxP;
+  }
+  function baixarCSV(nome, cols, linhas) {
+    var cel = function (v) { v = v == null ? '' : String(v).replace(/\r?\n/g, ' '); return /[;"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var csv = '﻿' + cols.join(';') + '\r\n' + linhas.map(function (l) { return l.map(cel).join(';'); }).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  /* ───── fila de pendências ───── */
+  var dPend = $('dPend'); window.dPend = dPend;
+  var pend = [], PEND = {
+    sem_codigo: 'Sem código', sem_composicao: 'Sem composição', sem_cartao: 'Sem valor no cartão',
+    valor_divergente: 'Valor ≠ composição', codigo_duplicado: 'Código duplicado', composicao_orfa: 'Composição órfã', secao_vazia: 'Seção vazia'
+  }, pendTipo = '';
+  async function carregarPend() {
+    var r = await sb.from('pacotes_pendencias').select('*').limit(10000);
+    if (r.error) { toast('Erro ao carregar pendências: ' + r.error.message, true); return false; }
+    pend = r.data || [];
+    var n = new Set(pend.filter(function (x) { return x.pacote_id != null; }).map(function (x) { return x.pacote_id; })).size;
+    var el = $('pendCnt'); el.hidden = !n; el.textContent = n || '';
+    return true;
+  }
+  function desenharPend() {
+    var setor = $('pendSetor').value;
+    var cont = {}; Object.keys(PEND).forEach(function (k) { cont[k] = 0; });
+    pend.forEach(function (x) { if (!setor || x.setor === setor) cont[x.tipo]++; });
+    $('pendResumo').innerHTML = '<button class="btn s' + (pendTipo === '' ? ' p' : '') + '" data-t="">Todas</button>' + Object.keys(PEND).map(function (k) {
+      return '<button class="btn s' + (pendTipo === k ? ' p' : '') + '" data-t="' + k + '">' + PEND[k] + ' <b>' + cont[k] + '</b></button>';
+    }).join('');
+    var rows = pend.filter(function (x) { return (!setor || x.setor === setor) && (!pendTipo || x.tipo === pendTipo); });
+    $('pendInfo').textContent = rows.length + ' item(ns)';
+    $('pendLista').innerHTML = rows.length ? rows.slice(0, 1500).map(function (x) {
+      return '<tr' + (x.pacote_id != null ? ' class="clk" data-id="' + Number(x.pacote_id) + '"' : '') + '><td><span class="pill w">' + esc(PEND[x.tipo] || x.tipo) + '</span></td><td>' + esc(x.setor || '—') + '</td><td>' + esc(x.procedimento || '—') + '</td><td>' + esc(x.codigo || '—') + '</td><td class="mut">' + esc(x.detalhe || '') + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" class="mut">Nada pendente neste filtro. 🎉</td></tr>';
+  }
+  $('btnPend').addEventListener('click', async function () {
+    $('pendLista').innerHTML = '<tr><td colspan="5" class="mut">Carregando…</td></tr>'; dPend.showModal();
+    if (!(await carregarPend())) return;
+    var setores = Array.from(new Set(pend.map(function (x) { return x.setor; }).filter(Boolean))).sort();
+    $('pendSetor').innerHTML = '<option value="">Todos os setores (' + setores.length + ')</option>' + setores.map(function (s) {
+      var c = pend.filter(function (x) { return x.setor === s; }).length; return '<option value="' + esc(s) + '">' + esc(s) + ' (' + c + ')</option>'; }).join('');
+    desenharPend();
+  });
+  $('pendSetor').addEventListener('input', desenharPend);
+  $('pendResumo').addEventListener('click', function (e) { var b = e.target.closest('[data-t]'); if (b) { pendTipo = b.dataset.t; desenharPend(); } });
+  $('pendLista').addEventListener('click', function (e) {
+    var tr = e.target.closest('tr[data-id]'); if (tr) abrirPacote(Number(tr.dataset.id));
+  });
+  $('pendCsv').addEventListener('click', function () {
+    var setor = $('pendSetor').value;
+    baixarCSV('pendencias_pacotes_' + hoje() + '.csv', ['Pendência', 'Setor', 'Procedimento', 'Código', 'Detalhe', 'ID pacote', 'ID composição'],
+      pend.filter(function (x) { return (!setor || x.setor === setor) && (!pendTipo || x.tipo === pendTipo); })
+        .map(function (x) { return [PEND[x.tipo], x.setor, x.procedimento, x.codigo, x.detalhe, x.pacote_id, x.composicao_id]; }));
+  });
+
+  /* ───── planilha de códigos: baixar e importar ───── */
+  var dImp = $('dImp'); window.dImp = dImp;
+  var impMud = [];
+  $('btnImp').addEventListener('click', function () { $('impPrev').innerHTML = ''; $('impArq').value = ''; $('impAplicar').disabled = true; impMud = []; dImp.showModal(); });
+  $('impBaixar').addEventListener('click', async function () {
+    var btn = this; btn.disabled = true;
+    try {
+      await carregarXLSX();
+      var sem = pacotes.filter(function (p) { return p.ativo !== false && !String(p.codigo || '').trim(); });
+      if (!sem.length) return toast('Nenhum pacote ativo sem código.');
+      var wb = XLSX.utils.book_new(), por = {};
+      sem.forEach(function (p) { (por[p.setor || 'SEM SETOR'] = por[p.setor || 'SEM SETOR'] || []).push(p); });
+      Object.keys(por).sort().forEach(function (st) {
+        var aoa = [['ID', 'Setor', 'Procedimento', 'Valor pacote', 'Valor cartão', 'Código novo']].concat(por[st].map(function (p) {
+          return [p.id, p.setor, p.procedimento, p.valor_pacote == null ? '' : Number(p.valor_pacote), p.valor_cartao == null ? '' : Number(p.valor_cartao), ''];
+        }));
+        var ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = [{ wch: 7 }, { wch: 22 }, { wch: 70 }, { wch: 14 }, { wch: 14 }, { wch: 22 }];
+        XLSX.utils.book_append_sheet(wb, ws, String(st).replace(/[\\\/?*\[\]:]/g, ' ').slice(0, 31));
+      });
+      XLSX.writeFile(wb, 'pacotes_sem_codigo_' + hoje() + '.xlsx');
+      toast(sem.length + ' pacotes em ' + Object.keys(por).length + ' aba(s).');
+    } catch (e) { toast(e.message || String(e), true); }
+    btn.disabled = false;
+  });
+  $('impArq').addEventListener('change', async function () {
+    var f = this.files[0]; impMud = []; $('impAplicar').disabled = true;
+    if (!f) { $('impPrev').innerHTML = ''; return; }
+    try {
+      await carregarXLSX();
+      var wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }), linhas = [];
+      wb.SheetNames.forEach(function (n) { linhas = linhas.concat(XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: '' })); });
+      var porId = {}; pacotes.forEach(function (p) { porId[p.id] = p; });
+      var usados = {}; pacotes.forEach(function (p) { if (p.ativo !== false && p.codigo) usados[String(p.codigo).trim()] = p.id; });
+      var vistos = {}, ign = 0, linhasOk = [];
+      linhas.forEach(function (l) {
+        var id = Number(String(l['ID'] == null ? '' : l['ID']).trim()), cod = String(l['Código novo'] == null ? (l['Codigo novo'] == null ? '' : l['Codigo novo']) : l['Código novo']).trim();
+        if (!cod) { ign++; return; }
+        var p = porId[id], erro = '';
+        if (!p) erro = 'ID não existe';
+        else if (String(p.codigo || '').trim() === cod) erro = 'igual ao atual';
+        else if (usados[cod] && usados[cod] !== id) erro = 'já usado no pacote #' + usados[cod];
+        else if (vistos[cod] && vistos[cod] !== id) erro = 'repetido na planilha (ID ' + vistos[cod] + ')';
+        if (!erro) vistos[cod] = id;
+        linhasOk.push({ id: id, cod: cod, p: p, erro: erro });
+      });
+      impMud = linhasOk.filter(function (x) { return !x.erro; });
+      $('impPrev').innerHTML = '<div class="info">' + impMud.length + ' código(s) prontos para aplicar · ' + linhasOk.filter(function (x) { return x.erro; }).length + ' com problema · ' + ign + ' linha(s) sem código novo (ignoradas).</div>' +
+        (linhasOk.length ? '<div class="wrap" style="max-height:320px"><table><thead><tr><th>ID</th><th>Procedimento</th><th>Código atual</th><th>Código novo</th><th>Situação</th></tr></thead><tbody>' + linhasOk.slice(0, 500).map(function (x) {
+          return '<tr><td>' + x.id + '</td><td>' + esc(x.p ? x.p.procedimento : '—') + '</td><td>' + esc(x.p ? x.p.codigo || '—' : '—') + '</td><td><b>' + esc(x.cod) + '</b></td><td>' + (x.erro ? '<span class="pill off">' + esc(x.erro) + '</span>' : '<span class="pill ok">ok</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : '');
+      $('impAplicar').disabled = !impMud.length;
+    } catch (e) { $('impPrev').innerHTML = '<div class="note">Não foi possível ler o arquivo: ' + esc(e.message || e) + '</div>'; }
+  });
+  $('impAplicar').addEventListener('click', async function () {
+    if (!impMud.length || !confirm('Gravar ' + impMud.length + ' código(s)? Cada alteração fica no histórico do pacote.')) return;
+    var btn = this; btn.disabled = true; var ok = 0, falhas = [];
+    for (var i = 0; i < impMud.length; i++) {
+      var x = impMud[i], r = await sb.from('pacotes').update({ codigo: x.cod }).eq('id', x.id);
+      if (r.error) falhas.push('#' + x.id + ': ' + r.error.message); else ok++;
+    }
+    toast(ok + ' código(s) gravados' + (falhas.length ? '; ' + falhas.length + ' falharam (' + falhas[0] + ')' : '.'), falhas.length > 0);
+    await carregar(); carregarPend();
+    $('impArq').value = ''; $('impPrev').innerHTML = '<div class="info">' + ok + ' gravados.' + (falhas.length ? '<br>' + falhas.map(esc).join('<br>') : '') + '</div>'; impMud = [];
+  });
+
+  /* ───── indicadores ───── */
+  var dInd = $('dInd'); window.dInd = dInd;
+  var indRes = [];
+  function barras(titulo, pares, fmt) {
+    var max = Math.max.apply(null, pares.map(function (x) { return x[1]; }).concat([1]));
+    return '<h3>' + esc(titulo) + '</h3>' + (pares.length ? pares.map(function (x) {
+      return '<div style="display:flex;gap:8px;align-items:center;margin:3px 0;font-size:.86rem"><div style="width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(x[0]) + '">' + esc(x[0]) + '</div><div style="flex:1;background:var(--surface-2);border-radius:4px"><div style="height:14px;border-radius:4px;background:var(--accent);width:' + Math.max(2, Math.round(x[1] / max * 100)) + '%"></div></div><div style="width:110px;text-align:right">' + (fmt ? fmt(x[1]) : x[1]) + '</div></div>';
+    }).join('') : '<p class="mut">Sem dados.</p>');
+  }
+  function contar(arr, f) { var m = {}; arr.forEach(function (x) { var k = f(x) || '—'; m[k] = (m[k] || 0) + 1; }); return Object.keys(m).map(function (k) { return [k, m[k]]; }); }
+  function somar(arr, f, v) { var m = {}; arr.forEach(function (x) { var k = f(x) || '—'; m[k] = (m[k] || 0) + (Number(v(x)) || 0); }); return Object.keys(m).map(function (k) { return [k, m[k]]; }); }
+  $('btnInd').addEventListener('click', async function () {
+    $('indCorpo').innerHTML = '<p class="mut">Carregando…</p>'; dInd.showModal();
+    var r = await Promise.all([
+      sb.from('pacotes_reportes_indicador').select('*').limit(20000),
+      sb.from('pacotes_vendidos').select('id,setor,data_venda,valor,vendedor,status').limit(20000),
+      carregarPend()
+    ]);
+    if (r[0].error || r[1].error) { $('indCorpo').innerHTML = '<div class="note">Erro: ' + esc((r[0].error || r[1].error).message) + '</div>'; return; }
+    var av = r[0].data || [], vd = (r[1].data || []).filter(function (v) { return v.status !== 'cancelada'; }), canc = (r[1].data || []).length - vd.length;
+    var mes = function (x) { return String(x.mes || x.data || '').slice(0, 7); };
+    var ord = function (a) { return a.sort(function (x, y) { return x[0] < y[0] ? -1 : 1; }); };
+    var desc = function (a) { return a.sort(function (x, y) { return y[1] - x[1]; }); };
+    var pp = contar(pend.filter(function (x) { return x.tipo === 'sem_codigo'; }), function (x) { return x.setor; });
+    var tot = vd.reduce(function (t, v) { return t + (Number(v.valor) || 0); }, 0);
+    var tempos = av.filter(function (x) { return x.horas_ate_resolver != null; }).map(function (x) { return Number(x.horas_ate_resolver); });
+    var med = tempos.length ? (tempos.reduce(function (a, b) { return a + b; }, 0) / tempos.length) : null;
+    indRes = [];
+    var sec = function (t, pares) { pares.forEach(function (x) { indRes.push([t, x[0], x[1]]); }); };
+    var A = {
+      'Avisos por tipo': desc(contar(av, function (x) { return x.tipo_descricao; })),
+      'Avisos por status': desc(contar(av, function (x) { return x.status; })),
+      'Avisos por mês': ord(contar(av, mes)),
+      'Avisos por setor': desc(contar(av, function (x) { return x.setor; })).slice(0, 12),
+      'Vendas por mês (qtde)': ord(contar(vd, function (v) { return String(v.data_venda || '').slice(0, 7); })),
+      'Vendas por mês (R$)': ord(somar(vd, function (v) { return String(v.data_venda || '').slice(0, 7); }, function (v) { return v.valor; })),
+      'Vendas por setor (R$)': desc(somar(vd, function (v) { return v.setor; }, function (v) { return v.valor; })).slice(0, 12),
+      'Vendas por vendedor (R$)': desc(somar(vd, function (v) { return v.vendedor; }, function (v) { return v.valor; })).slice(0, 12),
+      'Sem código por setor': desc(pp).slice(0, 12),
+      'Pendências por tipo': desc(contar(pend, function (x) { return PEND[x.tipo]; }))
+    };
+    var money = function (v) { return brl(v); };
+    $('indCorpo').innerHTML =
+      '<div class="g"><div class="info"><b>' + av.length + '</b> avisos<br>' + (av.filter(function (x) { return x.status === 'aberto'; }).length) + ' em aberto' + (med != null ? ' · resolução média ' + med.toFixed(1).replace('.', ',') + ' h' : '') + '</div>' +
+      '<div class="info"><b>' + vd.length + '</b> vendas ativas · ' + brl(tot) + '<br>' + canc + ' cancelada(s)</div>' +
+      '<div class="info"><b>' + pend.length + '</b> pendências de catálogo</div></div>' +
+      Object.keys(A).map(function (k) { sec(k, A[k]); return barras(k, A[k], /R\$/.test(k) ? money : null); }).join('');
+  });
+  $('indCsv').addEventListener('click', function () { baixarCSV('indicadores_pacotes_' + hoje() + '.csv', ['Indicador', 'Item', 'Valor'], indRes); });
+
+  /* ───── avisos em lote ───── */
+  function atualizarSel() { var n = document.querySelectorAll('#rLista [data-sel]:checked').length; $('rSelInfo').textContent = n + ' selecionado(s)'; }
+  $('rLista').addEventListener('change', function (e) { if (e.target.matches('[data-sel]')) atualizarSel(); });
+  $('rTodos').addEventListener('change', function () { var v = this.checked; document.querySelectorAll('#rLista [data-sel]').forEach(function (c) { c.checked = v; }); atualizarSel(); });
+  $('rLoteBtn').addEventListener('click', async function () {
+    var ids = Array.prototype.map.call(document.querySelectorAll('#rLista [data-sel]:checked'), function (c) { return Number(c.closest('tr').dataset.rid); });
+    if (!ids.length) return toast('Marque pelo menos um aviso.', true);
+    var st = $('rLoteStatus').value, txt = $('rLoteResp').value.trim();
+    if (!confirm('Marcar ' + ids.length + ' aviso(s) como "' + st + '"' + (txt ? ' e enviar a resposta' : '') + '?')) return;
+    var btn = this; btn.disabled = true;
+    var upd = { status: st, admin_vista: true }; if (txt) upd.resposta_admin = txt;
+    var u = await sb.from('pacotes_reportes').update(upd).in('id', ids);
+    btn.disabled = false;
+    if (u.error) return toast('Não foi possível aplicar: ' + u.error.message, true);
+    toast(ids.length + ' aviso(s) atualizados.'); $('rLoteResp').value = ''; $('rTodos').checked = false;
+    await carregarReportes(); atualizarSel(); contarReportes();
+  });
+
   /* ───── início ───── */
   (async function () {
     try { await AXON.pronto; } catch (e) { return; }
     if (!AXON.acesso || AXON.acesso.papel !== 'admin') { AXON.sair(); return; }
     sb = AXON.sb;
     $('quem').textContent = 'Administrador · ' + (AXON.acesso.nome || AXON.acesso.email || '');
-    carregar(); contarReportes();
+    carregar(); contarReportes(); carregarPend();
   })();
 })();
 </script>

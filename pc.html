@@ -506,36 +506,7 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
     ];
     const ENDPOINT_BACKUP = _cp.map(s => atob(s)).join('');
 
-    // ── TRACKER — registra acesso na aba "entradas" ─────────────
-    (function axonTracker() {
-        const usuario = sessionStorage.getItem('axon_portal_user') || localStorage.getItem('axon_portal_user') || '—';
-        const nome    = sessionStorage.getItem('axon_portal_nome') || localStorage.getItem('axon_portal_nome') || '—';
-        const NOME_PAGINA = 'Pacotes Hospitalares (pc.html)';
-
-    
-        // Registra o acesso
-        function enviarLog(ip) {
-            const cb  = '_axon_tr_' + Date.now();
-            const url = ENDPOINT
-                + '?acao=logEntrada'
-                + '&u='      + encodeURIComponent(usuario)
-                + '&nome='   + encodeURIComponent(nome)
-                + '&ip='     + encodeURIComponent(ip)
-                + '&pagina=' + encodeURIComponent(NOME_PAGINA)
-                + '&callback=' + cb + '&t=' + Date.now();
-            window[cb] = () => { delete window[cb]; };
-            const s = document.createElement('script');
-            s.onerror = () => { delete window[cb]; };
-            s.src = url;
-            document.head.appendChild(s);
-            setTimeout(() => { if (s.parentNode) s.remove(); }, 8000);
-        }
-
-        fetch('https://api.ipify.org?format=json')
-            .then(r => r.json())
-            .then(d  => enviarLog(d.ip || '—'))
-            .catch(()  => enviarLog('—'));
-    })();
+    // Registro de acesso: feito pelo axon-guard.js (Supabase, IP gravado no servidor).
 
     function fazerLogout() {
         if (window.AXON && AXON.sair) { AXON.sair(); return; }
@@ -700,6 +671,7 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
         const f = document.createElement('div');
         f.id = 'avisoBackup';
         f.setAttribute('role', 'alert');
+        ['btnReportar', 'btnMeusAvisos'].forEach(i => { const b = document.getElementById(i); if (b) b.style.display = 'none'; });
         f.style.cssText = 'margin:0 0 14px;padding:10px 14px;border:1px solid var(--az-gold);border-left-width:4px;color:var(--az-gold);font-size:0.78rem;font-weight:600;letter-spacing:0.5px;line-height:1.4;';
         f.textContent = 'MODO BACKUP — o banco de dados está fora do ar e estes valores vêm da planilha, que pode estar desatualizada. A composição detalhada dos pacotes não está disponível. Recarregue a página mais tarde.';
         const tb = document.getElementById('tabela');
@@ -863,7 +835,9 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
     function montarComposicao(d, c) {
         contratoCtx = { d, c };
         const btnRep = `<button type="button" class="btn-reportar" data-reportar="${Number(d.id)}"><i class="fas fa-flag"></i> Reportar problema</button>`;
-        let h = valoresHTML(d) + (podeContrato()
+        let h = valoresHTML(d) + (modoBackup
+            ? `<div class="comp-check"><i class="fas fa-triangle-exclamation"></i><div>Modo backup: estes valores vêm da planilha e podem estar desatualizados. Contrato, registro de venda e aviso de problema ficam desligados até o banco voltar.</div></div>`
+            : podeContrato()
             ? `<div class="modal-acoes">${btnRep}<button type="button" class="btn-contrato" id="btnContrato"><i class="fas fa-file-signature"></i> Gerar contrato</button></div>`
             : `<div class="modal-acoes">${btnRep}</div><div class="comp-check"><i class="fas fa-eye"></i><div>Somente visualização: seu acesso não inclui baixar o contrato. Peça ao administrador a permissão “Pacotes: baixar contrato”.</div></div>`);
         if (c) {
@@ -1141,6 +1115,7 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
         try { return { ...CT_PADRAO, ...(JSON.parse(localStorage.getItem(CT_KEY) || '{}')) }; } catch (e) { return { ...CT_PADRAO }; }
     }
     function ctSalvarCfg() {
+        if (reimpressao) return;
         try { localStorage.setItem(CT_KEY, JSON.stringify({ cidade: ctEl('ct_cidade').value, tesouraria: ctEl('ct_tesouraria').value, anest: ctEl('ct_anest').value })); } catch (e) {}
     }
     function hojeISO() {
@@ -1247,8 +1222,9 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
     function ctAgendar() { clearTimeout(ctTimer); ctTimer = setTimeout(ctAtualizar, 150); }
 
     function abrirContrato() {
-        if (!contratoCtx || !podeContrato()) return;
-        vendaId = null;
+        if (!contratoCtx || !podeContrato() || modoBackup) return;
+        vendaId = null; reimpressao = false;
+        ctEl('ctCampos').querySelectorAll('input,select,textarea').forEach(e => { e.disabled = false; });
         const { d, c } = contratoCtx, cfg = ctLerCfg();
         const temComp = !!(c && c.s.some(s => s.linhas.length));
         const set = (id, val) => { ctEl(id).value = val; };
@@ -1273,9 +1249,11 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
     // ── HISTÓRICO DE VENDAS ─────────────────────────────────────────
     // Ao baixar ou imprimir o contrato, a venda é gravada em pacotes_vendidos (consulta no index > Pacotes vendidos).
     // Reabrir os botões no mesmo contrato atualiza o mesmo registro, sem duplicar.
-    let vendaId = null;
+    let vendaId = null, reimpressao = false;
     function clienteAuth() { return (window.AXON && AXON.sb) || null; }
     async function registrarVenda() {
+        if (modoBackup) { mostrarAviso('Modo backup: contrato desligado.'); return false; }
+        if (reimpressao) return true;   // reimpressão de venda já registrada: não duplica nem altera
         const f = ctDados(), d = contratoCtx.d;
         if (!f.contratante) { ctEl('ct_contratante').focus(); mostrarAviso('Informe o nome do paciente para registrar a venda.'); return false; }
         if (!f.emissao) { ctEl('ct_emissao').focus(); mostrarAviso('Informe a data da venda.'); return false; }
@@ -1288,7 +1266,9 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
         const reg = {
             pacote_id: d.id, codigo: d.c || null, pacote: d.p, setor: d.s || null, paciente: f.contratante, data_venda: f.emissao,
             valor: isNum(num) ? num : null, forma: f.forma, parcelas: f.forma === 'cartao' && f.parcelas ? parseInt(f.parcelas, 10) : null,
-            medico: f.medico || null, vendedor: sessionStorage.getItem('axon_portal_nome') || sessionStorage.getItem('axon_portal_user') || null
+            medico: f.medico || null,
+            contrato: { v: 1, f, d: { id: d.id, s: d.s, p: d.p, c: d.c, v1: d.v1, v2: d.v2, t1: d.t1, t2: d.t2, xs: d.xs, o: d.o, vig: d.vig || null }, c: contratoCtx.c || null },
+            vendedor: sessionStorage.getItem('axon_portal_nome') || sessionStorage.getItem('axon_portal_user') || null
         };
         const r = vendaId ? await cli.from('pacotes_vendidos').update(reg).eq('id', vendaId).select('id').single()
                           : await cli.from('pacotes_vendidos').insert(reg).select('id').single();
@@ -1296,6 +1276,31 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
         vendaId = r.data.id;
         mostrarAviso('Venda registrada em Pacotes vendidos.');
         return true;
+    }
+
+    // Reimpressão idêntica: abre o contrato exatamente como foi gerado (dados guardados na venda).
+    async function abrirVendaGuardada(id) {
+        if (!podeContrato() || modoBackup) return;
+        try {
+            const r = await sb(`pacotes_vendidos?id=eq.${id}&select=id,status,contrato`);
+            const v = r[0];
+            if (!v) { mostrarAviso('Venda não encontrada.'); return; }
+            if (v.status === 'cancelada') { mostrarAviso('Esta venda foi cancelada.'); return; }
+            if (!v.contrato || !v.contrato.f) { mostrarAviso('Esta venda é anterior ao guardo do contrato completo; gere o contrato novamente a partir do pacote.'); return; }
+            const { f, d, c } = v.contrato;
+            contratoCtx = { d, c }; vendaId = v.id; reimpressao = true;
+            const set = (i, val) => { ctEl(i).value = val == null ? '' : val; };
+            set('ct_contratante', f.contratante); set('ct_doc', f.doc); set('ct_rg', f.rg); set('ct_endereco', f.endereco); set('ct_cep', f.cep);
+            set('ct_contato', f.contato); set('ct_forma', f.forma); set('ct_parcelas', f.parcelas); set('ct_medico', f.medico); set('ct_anest', f.anest);
+            set('ct_inclusos', (f.inclusos || []).join('\n')); set('ct_exclusos', (f.exclusos || []).join('\n')); set('ct_obs', f.obs);
+            set('ct_cidade', f.cidade); set('ct_emissao', f.emissao); set('ct_tesouraria', f.tesouraria);
+            ctEl('ct_comp').checked = !!f.incComp;
+            ctEl('ctCampos').querySelectorAll('input,select,textarea').forEach(e => { e.disabled = true; });
+            ctEl('ctAviso').hidden = true;
+            ctEl('ctTitulo').textContent = 'Reimpressão — ' + d.p;
+            ctEl('modalContrato').hidden = false; document.body.style.overflow = 'hidden';
+            ctAtualizar();
+        } catch (e) { mostrarAviso('Não foi possível abrir a venda: ' + (e.message || e)); }
     }
 
     async function imprimirContrato() {
@@ -1423,6 +1428,8 @@ const SUPABASE_KEY = 'sb_publishable_U4n-seYKyyFyzEKhQq814g_dWHVpZG9';
             render();
             versaoAtual = await pedidoVersao;
             iniciarAtualizacaoAutomatica();
+            const qv = new URLSearchParams(location.search).get('venda');
+            if (qv && /^\d+$/.test(qv)) abrirVendaGuardada(qv);
         } catch (e) {
             console.error('[AXON] Falha ao carregar pacotes no Supabase', e);
             atualizarStatusCarregamento('Banco indisponível — carregando o backup (planilha)...');

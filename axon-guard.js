@@ -111,6 +111,7 @@
       ss.set('axon_portal_pacotes_contrato', admin || mods.indexOf('pacotes_contrato') >= 0 ? '1' : '0');
       ss.set('axon_portal_login_ts', String(Date.now()));
       vigiar();
+      registrarAcesso(email);
       html.style.visibility = '';
       resolver(AXON);
       try { document.dispatchEvent(new CustomEvent('axon:pronto', { detail: AXON })); } catch (e) { }
@@ -119,6 +120,18 @@
         '<button ' + BTN + ' onclick="location.reload()">Tentar de novo</button><a ' + BTN2 + ' href="index.html">Voltar ao portal</a>');
       rejeitar(e);
     });
+  }
+
+  // Registro de acesso (IP e usuário são definidos no servidor). No máx. 1 registro por página a cada 5 min.
+  function registrarAcesso(email) {
+    try {
+      var pg = (location.pathname.split('/').pop() || 'index').replace(/\.html$/, '') || 'index';
+      var nome = (document.title || pg).slice(0, 80) + ' (' + pg + ')';
+      var chave = 'axon_log_' + pg, agora = Date.now(), ult = Number(ss.get(chave) || 0);
+      if (agora - ult < 300000) return;
+      ss.set(chave, String(agora));
+      AXON.sb.from('acessos_log').insert({ email: email, pagina: nome }).then(function () { }, function () { });
+    } catch (e) { }
   }
 
   // Inatividade: qualquer uso da página renova o prazo; passou de 30 min parado, encerra.
